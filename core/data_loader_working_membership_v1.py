@@ -1,8 +1,11 @@
 import pandas as pd
 from pathlib import Path
 
-BASE = Path("/Users/stephenwoods/Documents/glaze/data/processed_data")
+from pathlib import Path
 
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent / "data" / "processed_data"
 
 def load_students():
     return pd.read_csv(BASE / "1_students_master.csv")
