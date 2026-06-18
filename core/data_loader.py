@@ -1,8 +1,6 @@
 import pandas as pd
 from pathlib import Path
 
-from pathlib import Path
-
 BASE = Path(__file__).resolve().parent.parent / "data" / "processed_data"
 
 def load_students():
@@ -15,6 +13,39 @@ def save_students(students):
         index=False
     )
 
+
+def save_memberships(memberships):
+    memberships.to_csv(
+        BASE / "6_memberships.csv",
+        index=False
+    )
+
+
+def save_contacts(contacts):
+    contacts.to_csv(
+        BASE / "5_students_contacts.csv",
+        index=False
+    )
+
+
+def save_medical(medical):
+    medical.to_csv(
+        BASE / "4_medical_and_permissions.csv",
+        index=False
+    )
+
+
+def save_addons(addons):
+    addons.to_csv(
+        BASE / "7_student_addons.csv",
+        index=False
+    )
+
+def save_enrolments(enrolments):
+    enrolments.to_csv(
+        BASE / "8_enrolments.csv",
+        index=False
+    )
 
 def load_payments():
     return pd.read_csv(BASE / "2_payments_master.csv")
@@ -33,6 +64,9 @@ def load_memberships():
 
 def load_addons():
     return pd.read_csv(BASE / "7_student_addons.csv")
+
+def load_enrolments():
+    return pd.read_csv(BASE / "8_enrolments.csv")
 
 def load_all():
     students = load_students()
@@ -55,5 +89,6 @@ def load_all():
         load_medical(),
         load_contacts(),
         load_memberships(),
-        load_addons()
+        load_addons(),
+        load_enrolments()
     )

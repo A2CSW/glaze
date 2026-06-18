@@ -6,13 +6,28 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 import streamlit as st
 import pandas as pd
 
-from core.data_loader import load_all, save_students
+from core.data_loader import (
+    load_all,
+    save_students,
+    save_memberships,
+    save_contacts,
+    save_medical,
+    save_addons,
+    save_enrolments
+)
+
+from config.settings import (
+    MEMBERSHIP_PRICES,
+    SIBLING_PRICES,
+    DEFAULT_ENROLMENT_FEE,
+    ADDON_PRICES
+)
 
 # 🧭 PAGE CONFIG
 st.set_page_config(page_title="Glaze", layout="wide")
 
 # 🧭 LOAD DATA (SOURCE OF TRUTH)
-students, enrollments, payments, medical, contacts, memberships, addons = load_all()
+students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
 
 # 🧭 TITLE
 st.title("GLAZE")
@@ -75,6 +90,10 @@ else:
 # -----------------------------
 # 🧭 TABS
 # -----------------------------
+
+# -----------------------------
+# 👩‍🎓 TAB 1: STUDENTS
+# -----------------------------
 tab1, tab2, tab3 = st.tabs(["Students", "Payments", "Master Tracker"])
 
 with tab1:
@@ -86,6 +105,7 @@ with tab1:
     )
 
     if selected_student:
+
         student = students[
             students["full_name"] == selected_student
         ].iloc[0]
@@ -97,7 +117,16 @@ with tab1:
 
         with col1:
 
-            st.write("Kid's Name:", student["full_name"])
+            # -----------------------------
+            # 🧾 STUDENT DETAILS (DISPLAY ONLY)
+            # -----------------------------
+
+            st.write("Student Details")
+
+            st.write(
+                "Name:",
+                student["full_name"]
+            )
 
             st.write(
                 "Date of Birth:",
@@ -109,6 +138,7 @@ with tab1:
             ]
 
             if not contact_record.empty:
+
                 contact = contact_record.iloc[0]
 
                 st.write(
@@ -118,7 +148,7 @@ with tab1:
 
                 st.write(
                     "Mobile:",
-                    str(contact["Parent 1 Mobile"]).replace(".0", "")
+                    str(contact["Parent 1 Mobile"]).replace(".0","")
                 )
 
                 st.write(
@@ -126,21 +156,28 @@ with tab1:
                     contact["Parent 1 Email"]
                 )
 
-            else:
-                st.write("Contact details: No record")
-
         with col2:
+
+            # -----------------------------
+            # 📌 STATUS / MEMBERSHIP / MEDICAL
+            # -----------------------------
 
             st.write(
                 "Status:",
                 student["status"]
             )
 
+
+            # -----------------------------
+            # 🩺 MEDICAL & PERMISSIONS
+            # -----------------------------
+
             medical_record = medical[
                 medical["student_id"] == student["student_id"]
             ]
 
             if not medical_record.empty:
+
                 medical_info = medical_record.iloc[0]
 
                 st.write(
@@ -153,11 +190,17 @@ with tab1:
                     medical_info["media_consent"]
                 )
 
+
+            # -----------------------------
+            # 🎭 MEMBERSHIP
+            # -----------------------------
+
             membership_record = memberships[
                 memberships["student_id"] == student["student_id"]
             ]
 
             if not membership_record.empty:
+
                 membership = membership_record.iloc[0]
 
                 st.write(
@@ -188,23 +231,133 @@ with tab1:
                     f"£{membership['monthly_fee']}"
                 )
 
-            addon_records = addons[
-                addons["student_id"] == student["student_id"]
-            ]
 
-            if not addon_records.empty:
+        # -----------------------------
+        # ➕ ADD-ONS
+        # -----------------------------
 
-                st.write("Add-ons:")
+        addon_records = addons[
+            addons["student_id"] == student["student_id"]
+        ]
 
-                for _, addon in addon_records.iterrows():
-                    st.write(
-                        "•",
-                        addon["addon_name"]
-                    )
+        if not addon_records.empty:
+
+            st.write("Add-ons")
+
+            for _, addon in addon_records.iterrows():
+
+                st.write(
+                    "•",
+                    addon["addon_name"]
+                )
+
+       # -----------------------------
+        # 📚 CLASSES / COURSES SUMMARY
+        # -----------------------------
+
+        classes = []
+
+        membership_record = memberships[
+            memberships["student_id"] == student["student_id"]
+        ]
+
+        if not membership_record.empty:
+
+            membership = membership_record.iloc[0]
+
+            if membership["drama"]:
+                classes.append("Drama")
+
+            if membership["filmmaking"]:
+                classes.append("Filmmaking")
+
+
+        enrolment_records = enrolments[
+            enrolments["student_id"] == student["student_id"]
+        ]
+
+        if not enrolment_records.empty:
+
+            for _, course in enrolment_records.iterrows():
+                classes.append(course["course_name"])
+
+        st.divider()
+
+        st.write(
+            "Classes attended:",
+            ", ".join(classes) if classes else "None"
+        )
+
+        st.write(
+            "Shoot Dates:",
+            "To add"
+        )
+
+
+        # -----------------------------
+        # 🎬 ENROLMENTS
+        # -----------------------------
+
+        st.divider()
+
+        st.subheader("Courses")
+
+        enrolment_records = enrolments[
+            enrolments["student_id"] == student["student_id"]
+        ]
+
+        if not enrolment_records.empty:
+
+            for _, course in enrolment_records.iterrows():
+
+                st.write(
+                    course["course_name"],
+                    f"£{course['fee']}"
+                )
+
+        else:
+
+            st.write("No enrolments recorded")
+
+
+        # -----------------------------
+        # ✏️ EDIT STUDENT
+        # -----------------------------
+
+        edit_mode = st.toggle(
+            "Edit Student",
+            value=False
+        )
+
+        if edit_mode:
+
+            # -----------------------------
+            # 📌 STATUS
+            # -----------------------------
+
+            new_status = st.selectbox(
+                "Status",
+                [
+                    "Current",
+                    "Taster",
+                    "Former"
+                ],
+                index=[
+                    "Current",
+                    "Taster",
+                    "Former"
+                ].index(student["status"])
+            )
+
+            # -----------------------------
+            # 📚 CLASSES / COURSES SUMMARY
+            # -----------------------------
+
+            st.divider()
 
             st.write(
                 "Classes attended:",
-                "To add"
+                ", ".join(classes) if classes else "None"
             )
 
             st.write(
@@ -212,15 +365,253 @@ with tab1:
                 "To add"
             )
 
-            with st.expander("Edit Details"):
 
-                new_status = st.selectbox(
-                    "Status",
-                    ["Current", "Taster", "Former"],
-                    index=["Current", "Taster", "Former"].index(
-                        student["status"]
+            # -----------------------------
+            # 🎬 COURSES / ENROLMENTS
+            # -----------------------------
+
+            st.divider()
+
+            st.subheader("Courses")
+
+            enrolment_records = enrolments[
+                enrolments["student_id"] == student["student_id"]
+            ]
+
+            if not enrolment_records.empty:
+
+                for _, course in enrolment_records.iterrows():
+
+                    st.write(
+                        course["course_name"],
+                        f"£{course['fee']}"
+                    )
+
+            else:
+
+                st.write("No enrolments recorded")
+
+
+            # -----------------------------
+            # 🎭 CLASSES
+            # -----------------------------
+
+            st.write(
+                "Current Classes:",
+                ", ".join(classes) if classes else "None"
+            )
+
+
+            # -----------------------------
+            # 👨‍👩‍👧 PARENT / GUARDIAN DETAILS
+            # -----------------------------
+
+            parent_col1, parent_col2 = st.columns(2)
+
+            with parent_col1:
+
+                st.write("Parent / Guardian 1")
+
+                parent_name = st.text_input(
+                    "Name",
+                    value=contacts.loc[
+                        contacts["student_id"] == student["student_id"],
+                        "guardian_name"
+                    ].iloc[0]
+                )
+
+                parent_email = st.text_input(
+                    "Email",
+                    value=contacts.loc[
+                        contacts["student_id"] == student["student_id"],
+                        "Parent 1 Email"
+                    ].iloc[0]
+                )
+
+                parent_mobile = st.text_input(
+                    "Mobile",
+                    value=str(
+                        contacts.loc[
+                            contacts["student_id"] == student["student_id"],
+                            "Parent 1 Mobile"
+                        ].iloc[0]
+                    ).replace(".0","")
+                )
+
+
+            with parent_col2:
+
+                st.write("Parent / Guardian 2")
+
+                parent2_name = st.text_input(
+                    "Name",
+                    value=contacts.loc[
+                        contacts["student_id"] == student["student_id"],
+                        "Parent 2 Name"
+                    ].iloc[0]
+                )
+
+                parent2_email = st.text_input(
+                    "Email",
+                    value=contacts.loc[
+                        contacts["student_id"] == student["student_id"],
+                        "Parent 2 Email"
+                    ].iloc[0]
+                )
+
+                parent2_mobile = st.text_input(
+                    "Mobile",
+                    value=str(
+                        contacts.loc[
+                            contacts["student_id"] == student["student_id"],
+                            "Parent 2 Mobile"
+                        ].iloc[0]
+                    ).replace(".0","")
+                )
+
+
+            st.divider()
+
+
+            # -----------------------------
+            # 🩺 MEDICAL / PERMISSIONS
+            # -----------------------------
+
+            medical_col1, medical_col2 = st.columns(2)
+
+            with medical_col1:
+
+                st.write("Medical Notes")
+
+                notes = st.text_area(
+                    "Notes",
+                    value=medical.loc[
+                        medical["student_id"] == student["student_id"],
+                        "medical_notes"
+                    ].iloc[0]
+                )
+
+
+            with medical_col2:
+
+                st.write("Media Consent")
+
+                media_consent = st.text_input(
+                    "Consent",
+                    value=medical.loc[
+                        medical["student_id"] == student["student_id"],
+                        "media_consent"
+                    ].iloc[0]
+                )
+
+
+            st.divider()
+
+
+            # -----------------------------
+            # 🎒 PACKAGES / FAMILY
+            # -----------------------------
+
+            st.write("Packages")
+
+            offers = st.text_input(
+                "Packages",
+                value=""
+            )
+
+
+            st.write("Siblings")
+
+            siblings = st.text_input(
+                "Sibling(s)",
+                value=""
+            )
+
+
+            # -----------------------------
+            # 💳 MEMBERSHIP
+            # -----------------------------
+
+            membership_record = memberships[
+                memberships["student_id"] == student["student_id"]
+            ]
+
+            if not membership_record.empty:
+
+                membership_index = membership_record.index[0]
+                membership = membership_record.iloc[0]
+
+
+                membership_type = st.selectbox(
+                    "Membership Type",
+                    list(MEMBERSHIP_PRICES.keys()),
+                    index=list(
+                        MEMBERSHIP_PRICES.keys()
+                    ).index(
+                        membership["membership_type"]
                     )
                 )
+
+
+                drama = st.checkbox(
+                    "Drama",
+                    value=bool(membership["drama"])
+                )
+
+
+                filmmaking = st.checkbox(
+                    "Filmmaking",
+                    value=bool(membership["filmmaking"])
+                )
+
+
+                sibling_position = st.selectbox(
+                    "Sibling Position",
+                    [
+                        "1st Child",
+                        "2nd Child",
+                        "3rd+ Child"
+                    ],
+                    index=[
+                        "1st Child",
+                        "2nd Child",
+                        "3rd+ Child"
+                    ].index(
+                        membership["sibling_position"]
+                    )
+                )
+
+
+                if sibling_position == "1st Child":
+
+                    monthly_fee = MEMBERSHIP_PRICES[membership_type]
+
+                else:
+
+                    monthly_fee = SIBLING_PRICES[sibling_position]
+
+
+                st.write(
+                    "Monthly Fee:",
+                    f"£{monthly_fee}"
+                )
+
+
+            if st.button("Save Student Changes"):
+
+                save_students(students)
+
+                save_contacts(contacts)
+
+                save_medical(medical)
+
+                save_memberships(memberships)
+
+                st.success(
+                    "Student updated"
+                )
+
+                st.rerun()
 
 with tab2:
     st.subheader("Payments")
