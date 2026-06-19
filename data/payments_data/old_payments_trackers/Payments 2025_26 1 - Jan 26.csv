@@ -1,5 +1,4 @@
-Column 1,Column 6,Column 7,Column 8,Column 5
-Transaction Date,Transaction Description,Student,Credit Amount,
+Transaction Date,Transaction Description,Student,Credit Amount,Tracked
 30/01/2026,APPLE.COM/BILL CD 8727,2.99,,
 30/01/2026,KRYSTAL* I2372868 CD 8727,9.59,,
 02/01/2026,NATIONAL SAVINGS A AWAR60650 24111959972349000N 608980  10 02JAN26 11:20,Abby Ward,44,TRUE
