@@ -14,7 +14,11 @@ import streamlit as st
 import pandas as pd
 import os
 
-from services.reconciliation_engine import build_payment_queue
+from services.reconciliation_engine import (
+    clean_bank_transactions,
+    match_bank_to_students,
+    build_tanya_queue
+)
 from core.data_loader import load_all
 
 st.title("📤 Bank Upload → Payment Review")
@@ -77,13 +81,17 @@ if uploaded_file:
 
     students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
 
-
     # -----------------------------------------
     # CLEAN + MATCH
     # -----------------------------------------
 
-    queue = build_payment_queue(
-        bank,
+    clean_bank = clean_bank_transactions(
+        bank
+    )
+
+
+    matched_bank = match_bank_to_students(
+        clean_bank,
         students
     )
 
@@ -92,50 +100,31 @@ if uploaded_file:
     # PAYMENT REVIEW QUEUE
     # =============================================
 
+    review_queue = build_tanya_queue(
+        matched_bank,
+        students
+    )
+
+
     st.divider()
 
     st.subheader(
-        "Payment Review Queue"
+        "🧾 Tanya Payment Review Queue"
     )
 
 
-    display = queue[
-        [
-            "description",
-            "amount",
-            "matched_name",
-            "confidence",
-            "matched_student_id"
-        ]
-    ].copy()
-
-
-    display["Approve"] = (
-        display["confidence"] >= 80
-    )
-
-
-    edited = st.data_editor(
-        display,
+    st.dataframe(
+        review_queue[
+            [
+                "description",
+                "amount",
+                "matched_name",
+                "confidence",
+                "resolution"
+            ]
+        ],
         use_container_width=True,
-        hide_index=True,
-        disabled=[
-            "description",
-            "amount",
-            "matched_name",
-            "confidence",
-            "matched_student_id"
-        ]
-    )
-
-
-    approved = edited[
-        edited["Approve"]
-    ]
-
-
-    st.info(
-        f"{len(approved)} payments ready to import"
+        hide_index=True
     )
 
     # =============================================

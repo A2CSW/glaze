@@ -238,26 +238,65 @@ def match_bank_to_students(bank_df, students_df):
 
     return bank
 
+
 # =============================================
-# CREATE TANYA REVIEW QUEUE
+# CREATE TANYA PAYMENT REVIEW QUEUE
 # =============================================
 
-def build_payment_queue(
-        bank_df,
-        students_df,
-        barred_terms=None):
+def build_tanya_queue(matched_bank, students_df):
+
+    queue = matched_bank.copy()
+
+    # -----------------------------------------
+    # DEFAULT REVIEW STATUS
+    # -----------------------------------------
+
+    queue["resolution"] = "Review"
+
+    queue["manual_student_id"] = ""
+
+    queue["review_note"] = ""
 
 
-    clean = clean_bank_transactions(
-        bank_df,
-        barred_terms
-    )
+    # -----------------------------------------
+    # CLASSIFY ITEMS
+    # -----------------------------------------
+
+    for i, row in queue.iterrows():
+
+        confidence = row.get(
+            "confidence",
+            0
+        )
+
+        matched = row.get(
+            "matched_student_id",
+            None
+        )
 
 
-    matched = match_bank_to_students(
-        clean,
-        students_df
-    )
+        if matched and confidence >= 80:
+
+            queue.at[
+                i,
+                "resolution"
+            ] = "Matched"
 
 
-    return matched
+        elif row.get("amount", 0) <= 0:
+
+            queue.at[
+                i,
+                "resolution"
+            ] = "Ignore"
+
+
+        else:
+
+            queue.at[
+                i,
+                "resolution"
+            ] = "Needs Review"
+
+
+    return queue

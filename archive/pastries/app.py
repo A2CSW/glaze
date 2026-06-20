@@ -7,7 +7,7 @@ import streamlit as st
 import pandas as pd
 
 from core.data_loader import (
-    load_all, save_students, save_contacts, 
+    load_all, save_students, save_contacts,
     save_medical, save_memberships
 )
 from config.settings import MEMBERSHIP_PRICES, SIBLING_PRICES
@@ -21,13 +21,35 @@ st.set_page_config(page_title="Glaze", layout="wide")
 # LOAD & PRE-PROCESS DATA
 # =============================================
 students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
-# Current students for matching
-current = students[students["status"] == "Current"].copy()
 
-if "search_rule" not in current.columns:
-    current["search_rule"] = ""
+# ---------------------------------------------
+# CLEAN STUDENT DATA (SOURCE OF TRUTH ONLY)
+# ---------------------------------------------
+students["full_name"] = students["full_name"].astype(str).str.strip()
+
+if "search_rule" not in students.columns:
+    students["search_rule"] = ""
 else:
-    current["search_rule"] = current["search_rule"].fillna("")
+    students["search_rule"] = students["search_rule"].fillna("")
+
+# ---------------------------------------------
+# CLEAN PAYMENT DATA
+# ---------------------------------------------
+payments = payments.dropna(subset=["student_id"]).copy()
+
+months = ["Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May"]
+
+payments[months] = payments[months].apply(pd.to_numeric, errors="coerce").fillna(0)
+payments["total_paid"] = payments[months].sum(axis=1)
+
+# ---------------------------------------------
+# MERGED VIEW (READ-ONLY DISPLAY ONLY)
+# ---------------------------------------------
+student_payment_view = students.merge(
+    payments[["student_id"] + months + ["total_paid"]],
+    on="student_id",
+    how="left"
+).fillna({"total_paid": 0})
 
 # Data cleanup
 payments = payments.dropna(subset=["student_id"]).copy()
@@ -817,24 +839,23 @@ with tab2:
             )
 
 # =============================================
-# TAB 3: BANK IMPORT & RULE EDITOR
+# TAB 3: PAYMENTS MATCHING SYSTEM
 # =============================================
 with tab3:
-    st.subheader("🏦 Bank Statement Import & Rule Editor")
-    st.caption("Define search rules for students + upload & match bank statements")
+
+    st.subheader("🏦 Bank Statement Import & Reconciliation")
+    st.caption("Controlled workflow: rules → upload → preview → match → approval → unmatched → reactivation → unknown income")
 
     # =============================================
-    # SECTION 1: SEARCH RULES EDITOR
+    # 1. SEARCH RULES EDITOR (TOGGLE)
     # =============================================
-    st.subheader("1. Search Rules Editor")
 
     if "show_search_rules" not in st.session_state:
         st.session_state["show_search_rules"] = False
 
     if st.button(
-        "🔍 Show Search Rules" if not st.session_state["show_search_rules"] else "🔍 Hide Search Rules",
-        type="primary",
-        use_container_width=True
+        "🔍 Search Rules Editor",
+        type="primary"
     ):
         st.session_state["show_search_rules"] = (
             not st.session_state["show_search_rules"]
@@ -842,336 +863,849 @@ with tab3:
 
     if st.session_state["show_search_rules"]:
 
-        st.caption("Previously saved rules will appear below. Edit and click Save.")
+        st.subheader("1. Search Rules Editor")
 
-        rule_df = current[
-            [
-                "full_name",
-                "search_rule"
-            ]
+        # -------------------------------------------------
+        # LOAD TRUTH SOURCE
+        # -------------------------------------------------
+
+        students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
+
+        # Ensure search_rule exists
+        if "search_rule" not in students.columns:
+            students["search_rule"] = ""
+
+        students["search_rule"] = (
+            students["search_rule"]
+            .fillna("")
+            .astype(str)
+        )
+
+        # -------------------------------------------------
+        # CREATE TEMPORARY EDITOR COPY
+        # -------------------------------------------------
+
+        rule_df = students.loc[
+            students["status"] == "Current",
+            ["full_name", "search_rule"]
         ].copy()
 
-        edited = st.data_editor(
+
+        # -------------------------------------------------
+        # EDITOR
+        # -------------------------------------------------
+
+        edited_rules = st.data_editor(
             rule_df,
             use_container_width=True,
             hide_index=True,
             column_config={
                 "full_name": st.column_config.TextColumn(
-                    "Student Name",
+                    "Student",
                     disabled=True
                 ),
                 "search_rule": st.column_config.TextColumn(
-                    "🔑 Search Rule / Keyword"
-                ),
+                    "Search Rule / Keyword"
+                )
             },
-            key="search_rules_editor_v2"
+            key="search_rules_editor"
         )
 
-        if st.button(
-            "💾 Save Search Rules",
-            type="primary",
-            use_container_width=True
-        ):
+
+        # -------------------------------------------------
+        # SAVE BACK TO TRUTH SOURCE
+        # -------------------------------------------------
+
+        if st.button("💾 Save Search Rules"):
+
             students.loc[
                 students["status"] == "Current",
                 "search_rule"
-            ] = edited["search_rule"].fillna("")
+            ] = edited_rules["search_rule"].values
+
 
             save_students(students)
 
-            st.success("✅ Search rules saved successfully!")
+            st.success(
+                "Search rules saved"
+            )
+
             st.rerun()
 
     st.divider()
 
     # =============================================
-    # SECTION 2: BANK STATEMENT UPLOADER
+    # 2. BANK UPLOADER
     # =============================================
-    st.subheader("2. Bank Statement Uploader")
-    uploaded_file = st.file_uploader("Upload Bank File", type=["csv", "xls", "xlsx"])
+
+    st.subheader("2. Bank Statement Upload")
+
+    uploaded_file = st.file_uploader(
+        "Upload CSV / Excel",
+        type=["csv", "xls", "xlsx"]
+    )
 
     if uploaded_file is not None:
-        try:
-            if uploaded_file.name.endswith(('.xls', '.xlsx')):
-                bank_df = pd.read_excel(uploaded_file)
-            else:
-                bank_df = pd.read_csv(uploaded_file)
 
-            st.success(f"✅ Loaded {len(bank_df)} transactions")
+        # Load file
+        if uploaded_file.name.endswith(("xls", "xlsx")):
+            bank_df = pd.read_excel(uploaded_file)
+        else:
+            bank_df = pd.read_csv(uploaded_file)
 
-            st.subheader("Preview")
-            st.dataframe(bank_df.head(10), use_container_width=True, hide_index=True)
+        # =============================================
+        # NORMALISE BANK SCHEMA (CRITICAL FIX)
+        # =============================================
 
-        except Exception as e:
-            st.error(f"❌ Could not read file: {e}")
+        bank_df.columns = bank_df.columns.str.strip()
+
+        # Fixed schema column name (from bank export spec)
+        desc_col = "Transaction Description"
+
+        # Persist to session state
+        st.session_state["bank_df"] = bank_df
+        st.session_state["desc_col"] = desc_col
+
+        st.success(f"Loaded {len(bank_df)} transactions")
 
     st.divider()
 
     # =============================================
-    # SECTION 3: RUN MATCHING
+    # 3. BANK PREVIEW (TOGGLE SCROLL VIEW)
     # =============================================
-    st.subheader("3. Run Matching")
 
-    if uploaded_file is not None and st.button("🚀 Run Matching Now", type="primary"):
-        with st.spinner("Matching..."):
-            from thefuzz import process, fuzz
+    if st.button("👁 Preview Bank Transactions"):
 
-            results = []
-            for _, row in bank_df.iterrows():
-                desc = str(row.get("Transaction Description", "")).upper().strip()
+        if "bank_df" in st.session_state:
 
-                best_match = "No match"
-                confidence = 0
-                rule_used = ""
+            st.subheader("Bank Transaction Preview")
 
-                for _, student in current.iterrows():
-                    rule = str(student.get("search_rule", "")).strip().upper()
-                    if rule and rule in desc:
-                        best_match = student["full_name"]
-                        confidence = 95
-                        rule_used = rule
-                        break
+            st.dataframe(
+                st.session_state["bank_df"],
+                use_container_width=True,
+                height=500
+            )
 
-                if confidence == 0:
-                    best = process.extractOne(desc, current["full_name"].tolist(), scorer=fuzz.token_sort_ratio)
-                    if best and best[1] >= 60:
-                        best_match = best[0]
-                        confidence = best[1]
+        else:
 
-                status = "High" if confidence >= 80 else "Review" if confidence >= 50 else "Unmatched"
+            st.warning("Upload a bank file first")
 
-                results.append({
-                    "Date": row.get("Transaction Date"),
-                    "Description": str(row.get("Transaction Description", ""))[:80],
-                    "Amount": row.get("Credit Amount") or 0,
-                    "Best Match": best_match,
-                    "Confidence": confidence,
-                    "Status": status,
-                    "Rule Used": rule_used
-                })
-
-            match_df = pd.DataFrame(results)
-
-            c1, c2, c3 = st.columns(3)
-            c1.metric("✅ High Confidence", len(match_df[match_df["Confidence"] >= 80]))
-            c2.metric("⚠️ Needs Review", len(match_df[(match_df["Confidence"] >= 50) & (match_df["Confidence"] < 80)]))
-            c3.metric("❌ Unmatched", len(match_df[match_df["Confidence"] < 50]))
-
-            st.dataframe(match_df.sort_values("Confidence", ascending=False), use_container_width=True, hide_index=True)
-
-# =============================================
-# SECTION 4: REVIEW MATCHES
-# =============================================
-
-with tab3:
 
     st.divider()
-    st.subheader("4. Review Matches")
+
+    # =============================================
+    # 4. RUN MATCHING (MATCHED CURRENT STUDENTS ONLY)
+    # =============================================
+
+    if "show_matching" not in st.session_state:
+        st.session_state["show_matching"] = False
+
+    if "matched_rows" not in st.session_state:
+        st.session_state["matched_rows"] = None
 
 
-    if "match_df" not in st.session_state:
+    if st.button("▶ Run Matching"):
 
-        st.warning("Please run matching first.")
+        st.session_state["show_matching"] = True
 
 
-    else:
+    # Load fresh truth source every run
+    students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
 
-        # =============================================
-        # PREPARE REVIEW DATA
-        # =============================================
 
-        st.caption(
-            "Review suggested matches below. Tick Approve when the payment match is correct."
+    current_students = students[
+        students["status"] == "Current"
+    ].copy()
+
+
+    if st.session_state["show_matching"]:
+
+        st.subheader(
+            "4. Run Matching (Matched Current Students)"
         )
 
-        review_df = st.session_state["match_df"].copy()
+
+        # -------------------------------------------------
+        # LOAD BANK DATA
+        # -------------------------------------------------
+
+        bank_df = st.session_state.get(
+            "bank_df",
+            pd.DataFrame()
+        )
+
+
+        if bank_df.empty:
+
+            st.warning(
+                "No bank file uploaded"
+            )
+
+            st.stop()
+
+
+        # -------------------------------------------------
+        # FIXED BANK SCHEMA
+        # -------------------------------------------------
+
+        desc_col = "Transaction Description"
+
+        bank_df[desc_col] = (
+            bank_df[desc_col]
+            .astype(str)
+            .str.upper()
+        )
+
+
+        matched_rows = []
+
+
+        # -------------------------------------------------
+        # STRICT SEARCH RULE MATCHING ONLY
+        # -------------------------------------------------
+
+        for _, student in current_students.iterrows():
+
+            rule = str(
+                student.get("search_rule", "")
+            ).strip().upper()
+
+
+            if not rule:
+                continue
+
+
+            match_row = None
+
+
+            for _, bank_row in bank_df.iterrows():
+
+                desc = str(
+                    bank_row.get(desc_col, "")
+                ).upper()
+
+
+                if rule in desc:
+
+                    match_row = bank_row
+                    break
 
 
 
-        # =============================================
-        # ADD STUDENT SEARCH RULE KEYWORD
-        # =============================================
+            if match_row is not None:
 
-        current_lookup = current[
-            [
-                "full_name",
-                "search_rule"
-            ]
+                matched_rows.append({
+
+                    "Student":
+                        student["full_name"],
+
+                    "Search Key":
+                        rule,
+
+                    "Bank Entry":
+                        match_row.get(
+                            desc_col,
+                            ""
+                        ),
+
+                    "Amount":
+                        match_row.get(
+                            "Credit Amount",
+                            0
+                        ),
+
+                    "Approve":
+                        True
+                })
+
+
+
+        matched_df = pd.DataFrame(
+            matched_rows
+        )
+
+
+        # -------------------------------------------------
+        # COUNTERS
+        # -------------------------------------------------
+
+        matched_count = len(matched_df)
+
+        total_current = len(
+            current_students
+        )
+
+
+        st.markdown(
+            f"""
+            **Current Students:** {total_current}
+
+            **Matched:** {matched_count}
+            """
+        )
+
+
+        # -------------------------------------------------
+        # MATCHED REVIEW TABLE ONLY
+        # -------------------------------------------------
+
+        if not matched_df.empty:
+
+
+            edited = st.data_editor(
+                matched_df,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+
+                    "Approve":
+                        st.column_config.CheckboxColumn(
+                            "Approve"
+                        )
+                }
+            )
+
+
+            # -------------------------------------------------
+            # APPROVE BUTTON
+            # -------------------------------------------------
+
+            if st.button(
+                "✔ Approve Matching"
+            ):
+
+
+                st.session_state[
+                    "approved_matches"
+                ] = edited[
+                    edited["Approve"] == True
+                ]
+
+
+                st.session_state[
+                    "show_matching"
+                ] = False
+
+
+                st.success(
+                    "Matching approved"
+                )
+
+                st.rerun()
+
+        else:
+
+            st.info(
+                "No matched current students found"
+            )
+
+    # =============================================
+    # 5. REMAINING UNMATCHED CURRENT STUDENTS
+    # =============================================
+
+
+    if "owing_list" not in st.session_state:
+
+        st.session_state["owing_list"] = pd.DataFrame()
+
+
+
+    if "match_other_students" not in st.session_state:
+
+        st.session_state["match_other_students"] = pd.DataFrame()
+
+
+
+    # -------------------------------------------------
+    # ONLY RUN AFTER MATCHING APPROVAL
+    # -------------------------------------------------
+
+    if "approved_matches" in st.session_state:
+
+
+        # Load fresh truth source
+
+        students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
+
+
+
+        # Current students only
+
+        current_students = students[
+            students["status"] == "Current"
         ].copy()
 
 
-        current_lookup = current_lookup.rename(
-            columns={
-                "full_name": "Best Match",
-                "search_rule": "Student Keyword"
-            }
-        )
 
+        # Names already matched
 
-        review_df = review_df.merge(
-            current_lookup,
-            on="Best Match",
-            how="left"
-        )
+        matched_names = st.session_state[
+            "approved_matches"
+        ]["Student"].tolist()
 
 
 
-        # =============================================
-        # FORMAT DISPLAY COLUMNS
-        # =============================================
+        # Remaining current students
 
-        review_df = review_df.rename(
-            columns={
-                "Best Match": "Student Name",
-                "Description": "Transaction Description",
-                "Amount": "Fee"
-            }
-        )
+        unmatched_students = current_students[
+            ~current_students["full_name"].isin(matched_names)
+        ].copy()
 
 
-        # Default approve high-confidence matches
 
-        review_df["Approve"] = (
-            review_df["Confidence"] >= 80
-        )
+        if not unmatched_students.empty:
 
 
-        # Highest confidence first
+            st.divider()
 
-        review_df = (
-            review_df
-            .sort_values(
-                by="Confidence",
-                ascending=False
+
+            st.subheader(
+                "5. Remaining Unmatched"
             )
-            .reset_index(drop=True)
-        )
 
 
 
-        # =============================================
-        # MATCH APPROVAL TABLE
-        # =============================================
+            # -------------------------------------------------
+            # ACTION COLUMN
+            # -------------------------------------------------
 
-        st.subheader("Match Approval List")
-
-
-        review_editor = st.data_editor(
-
-            review_df[
-                [
-                    "Student Name",
-                    "Student Keyword",
-                    "Transaction Description",
-                    "Fee",
-                    "Confidence",
-                    "Approve"
-                ]
-            ],
-
-            use_container_width=True,
-            hide_index=True,
+            unmatched_students["Action"] = "Owing"
 
 
-            disabled=[
-                "Student Name",
-                "Student Keyword",
-                "Transaction Description",
-                "Fee",
-                "Confidence"
-            ],
+
+            edited_unmatched = st.data_editor(
+
+                unmatched_students[
+                    [
+                        "full_name",
+                        "search_rule",
+                        "Action"
+                    ]
+                ],
+
+                use_container_width=True,
+
+                hide_index=True,
+
+                column_config={
 
 
-            column_config={
+                    "full_name":
 
-                "Student Name":
-                    st.column_config.TextColumn(
-                        "Student"
-                    ),
-
-
-                "Student Keyword":
-                    st.column_config.TextColumn(
-                        "Keyword"
-                    ),
+                        st.column_config.TextColumn(
+                            "Student",
+                            disabled=True
+                        ),
 
 
-                "Transaction Description":
-                    st.column_config.TextColumn(
-                        "Bank Description"
-                    ),
+
+                    "search_rule":
+
+                        st.column_config.TextColumn(
+                            "Search Rule",
+                            disabled=True
+                        ),
 
 
-                "Fee":
-                    st.column_config.NumberColumn(
-                        "Fee (£)"
-                    ),
+
+                    "Action":
+
+                        st.column_config.SelectboxColumn(
+
+                            "Action",
+
+                            options=[
+
+                                "Former",
+
+                                "Owing",
+
+                                "Match Other"
+
+                            ]
+
+                        )
+                }
+
+            )
 
 
-                "Confidence":
-                    st.column_config.NumberColumn(
-                        "Confidence %"
-                    ),
+
+            # -------------------------------------------------
+            # PROCESS UNMATCHED
+            # -------------------------------------------------
+
+            if st.button(
+                "✔ Process"
+            ):
 
 
-                "Approve":
-                    st.column_config.CheckboxColumn(
-                        "Approve"
+                owing_rows = []
+
+                match_other_rows = []
+
+
+
+                for _, row in edited_unmatched.iterrows():
+
+
+
+                    # -----------------------------------------
+                    # FORMER
+                    # -----------------------------------------
+
+                    if row["Action"] == "Former":
+
+
+                        students.loc[
+
+                            students["full_name"]
+                            == row["full_name"],
+
+                            "status"
+
+                        ] = "Former"
+
+
+
+
+                    # -----------------------------------------
+                    # OWING
+                    # -----------------------------------------
+
+                    elif row["Action"] == "Owing":
+
+
+                        owing_rows.append(
+
+                            {
+
+                                "Student":
+                                    row["full_name"],
+
+                                "Search Rule":
+                                    row["search_rule"],
+
+                                "Status":
+                                    "Open"
+
+                            }
+
+                        )
+
+
+
+
+                    # -----------------------------------------
+                    # MATCH OTHER
+                    # -----------------------------------------
+
+                    elif row["Action"] == "Match Other":
+
+
+                        match_other_rows.append(
+
+                            row
+
+                        )
+
+
+
+                # Save former changes
+
+                save_students(
+                    students
+                )
+
+
+
+                # Store outstanding owing
+
+                if owing_rows:
+
+                    new_owing = pd.DataFrame(
+                        owing_rows
                     )
-            },
 
 
-            key="match_review_editor"
-        )
+                    st.session_state[
+                        "owing_list"
+                    ] = pd.concat(
+
+                        [
+
+                            st.session_state[
+                                "owing_list"
+                            ],
+
+                            new_owing
+
+                        ],
+
+                        ignore_index=True
+
+                    )
 
 
 
-        # =============================================
-        # REVIEW SUMMARY
-        # =============================================
+                # Store manual matches
 
-        approved_count = review_editor["Approve"].sum()
-
-
-        st.info(
-            f"✅ {approved_count} matches currently approved for saving"
-        )
+                st.session_state[
+                    "match_other_students"
+                ] = pd.DataFrame(
+                    match_other_rows
+                )
 
 
+
+                st.success(
+                    "Unmatched students processed"
+                )
+
+                st.rerun()
+
+
+
+            # -------------------------------------------------
+            # OUTSTANDING OWING VIEW
+            # -------------------------------------------------
+
+            if not st.session_state[
+                "owing_list"
+            ].empty:
+
+
+                st.divider()
+
+
+                st.subheader(
+                    "Outstanding Owing"
+                )
+
+
+                owing_edited = st.data_editor(
+
+                    st.session_state[
+                        "owing_list"
+                    ],
+
+                    use_container_width=True,
+
+                    hide_index=True,
+
+                    column_config={
+
+                        "Status":
+
+                            st.column_config.SelectboxColumn(
+
+                                "Status",
+
+                                options=[
+
+                                    "Open",
+
+                                    "Cleared",
+
+                                    "Former"
+
+                                ]
+
+                            )
+                    }
+
+                )
+
+
+
+                st.session_state[
+                    "owing_list"
+                ] = owing_edited
+
+
+
+                # Export current owing list
+
+                st.download_button(
+
+                    "⬇ Export Owing",
+
+                    owing_edited.to_csv(
+                        index=False
+                    ),
+
+                    file_name=
+                    "outstanding_owing.csv",
+
+                    mime="text/csv"
+
+                )
 
     # =============================================
-    # SECTION 5: EXPORT MATCHING REPORT
+    # 6. MATCH OTHER (MANUAL RECONCILIATION)
     # =============================================
 
-    st.divider()
 
-    st.subheader("5. Export Matching Report")
+    if "match_other_students" not in st.session_state:
 
-
-    st.caption(
-        "Download a copy of the current bank matching results for review or records."
-    )
+        st.session_state["match_other_students"] = pd.DataFrame()
 
 
-    if "match_df" in st.session_state:
+
+    if "match_other_students" in st.session_state:
+
+        match_other_df = st.session_state["match_other_students"]
 
 
-        st.download_button(
-            "⬇️ Download Report",
 
-            st.session_state["match_df"].to_csv(
-                index=False
-            ),
-
-            f"bank_matching_{pd.Timestamp.now().strftime('%Y%m%d_%H%M')}.csv",
-
-            mime="text/csv"
-        )
+        if not match_other_df.empty:
 
 
-    else:
+            st.divider()
+
+            st.subheader("6. Match Other (Manual Allocation)")
 
 
-        st.info(
-            "Run matching first to generate a report."
-        )
+
+            # -------------------------------------------------
+            # LOAD BANK DATA
+            # -------------------------------------------------
+
+            bank_df = st.session_state.get("bank_df", pd.DataFrame())
+
+
+
+            if bank_df.empty:
+
+                st.warning("No bank data available")
+
+                st.stop()
+
+
+
+            # Income only (credit transactions)
+
+            bank_df = bank_df.copy()
+
+            bank_df = bank_df[
+                bank_df["Credit Amount"].fillna(0) > 0
+            ]
+
+
+
+            bank_df["Transaction Description"] = (
+                bank_df["Transaction Description"]
+                .astype(str)
+                .str.upper()
+            )
+
+
+
+            # -------------------------------------------------
+            # BUILD MATCH PANEL
+            # -------------------------------------------------
+
+            match_panel = pd.DataFrame({
+
+
+                "Bank Transaction":
+                    bank_df["Transaction Description"],
+
+
+                "Amount":
+                    bank_df["Credit Amount"],
+
+
+                "Student": "",
+
+
+                "New Search Rule": ""
+
+            })
+
+
+
+            # -------------------------------------------------
+            # DATA EDITOR
+            # -------------------------------------------------
+
+            edited_match = st.data_editor(
+
+                match_panel,
+
+                use_container_width=True,
+
+                hide_index=True,
+
+                column_config={
+
+
+                    "Student":
+
+                        st.column_config.SelectboxColumn(
+
+                            "Student",
+
+                            options=match_other_df["full_name"].tolist()
+
+                        )
+
+                }
+
+            )
+
+
+
+            # -------------------------------------------------
+            # PROCESS MATCH OTHER
+            # -------------------------------------------------
+
+            if st.button("✔ Process Manual Matches"):
+
+
+
+                students, attendance, payments, medical, contacts, memberships, addons, enrolments = load_all()
+
+
+
+                for _, row in edited_match.iterrows():
+
+
+                    student_name = row["Student"]
+
+                    new_rule = str(row["New Search Rule"]).strip()
+
+
+
+                    # -----------------------------------------
+                    # SAVE NEW SEARCH RULE (IF PROVIDED)
+                    # -----------------------------------------
+
+                    if new_rule and student_name:
+
+
+                        students.loc[
+
+                            students["full_name"] == student_name,
+
+                            "search_rule"
+
+                        ] = new_rule
+
+
+
+
+                    # -----------------------------------------
+                    # HERE YOU WOULD ALSO LINK PAYMENT ↔ STUDENT
+                    # (future payments table update step)
+                    # -----------------------------------------
+
+
+
+                save_students(students)
+
+
+
+                st.success("Manual matches saved")
+
+                st.rerun()
